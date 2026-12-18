@@ -166,7 +166,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busy = true
             try {
-                val bytes = Tbl.encode(Tbl.serialize(entries, crlf, style), enc)
+                val bytes = Tbl.encode(Tbl.serialize(Tbl.withHeaderFor(entries, enc), crlf, style), enc)
                 val name = withContext(Dispatchers.IO) {
                     val os = (try {
                         cr.openOutputStream(uri, "wt")

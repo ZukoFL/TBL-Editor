@@ -268,6 +268,7 @@ private fun EntryRow(e: Entry, error: String?, style: Style, onClick: () -> Unit
     val note = error ?: when {
         e.kind == Kind.END -> "службовий · кінець тексту"
         e.kind == Kind.NEWLINE -> "службовий · перенос рядка"
+        e.kind == Kind.RAW && Tbl.isCpHeader(e.value) -> "кодування файлу для Kruptar"
         e.kind == Kind.RAW -> "інший рядок · збережеться як є"
         e.value == " " -> "пробіл"
         e.hex.length > 2 -> "${e.hex.length / 2} ${plural(e.hex.length / 2, "байт", "байти", "байтів")}"

@@ -331,7 +331,7 @@ fun SaveSheet(vm: Vm, onDismiss: () -> Unit, onSave: (asNew: Boolean, name: Stri
         }
         if (bad.isNotEmpty()) {
             Text(
-                "Ці символи не можна записати в Shift-JIS, вони стануть «?»: $bad",
+                "Ці символи не можна записати в ${vm.enc.title}, вони стануть «?»: $bad",
                 fontSize = 13.sp, lineHeight = 18.sp, color = C.Err
             )
         }

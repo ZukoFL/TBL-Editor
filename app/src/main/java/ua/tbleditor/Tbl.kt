@@ -21,7 +21,17 @@ enum class Enc(val title: String, val hint: String) {
     UTF8_BOM("UTF-8 з BOM", "Для старих програм під Windows"),
     SJIS("Shift-JIS", "Японські таблиці та старі утиліти"),
     UTF16LE("UTF-16 LE", "«Юнікод» з Блокнота Windows"),
-    UTF16BE("UTF-16 BE", "Рідкісний варіант UTF-16")
+    UTF16BE("UTF-16 BE", "Рідкісний варіант UTF-16"),
+    CP1251("Windows-1251", "Стара кирилиця Windows (cp1251)");
+
+    /** Номер кодування для рядка «cp…» на початку таблиці Kruptar. */
+    val cp: Int get() = when (this) {
+        UTF8, UTF8_BOM -> 65001
+        SJIS -> 932
+        UTF16LE -> 1200
+        UTF16BE -> 1201
+        CP1251 -> 1251
+    }
 }
 
 /** Як у файлі записані службові коди. */
@@ -46,6 +56,35 @@ object Tbl {
     fun newId(): Long = ids.getAndIncrement()
 
     private val SJIS: Charset by lazy { Charset.forName("Shift_JIS") }
+    private val WIN1251: Charset by lazy { Charset.forName("windows-1251") }
+    private val CP_HEADER = Regex("^cp(\\d+)$", RegexOption.IGNORE_CASE)
+
+    fun isCpHeader(line: String) = CP_HEADER.matches(line.trim())
+
+    private fun charsetOf(enc: Enc): Charset = when (enc) {
+        Enc.SJIS -> SJIS
+        Enc.CP1251 -> WIN1251
+        Enc.UTF16LE -> Charsets.UTF_16LE
+        Enc.UTF16BE -> Charsets.UTF_16BE
+        else -> Charsets.UTF_8
+    }
+
+    /** Рядок «cp1251» на початку файлу (так кодування вказує Kruptar). */
+    private fun headerEnc(bytes: ByteArray): Enc? {
+        val end = bytes.indexOf('\n'.code.toByte()).let { if (it < 0) minOf(bytes.size, 16) else it }
+        if (end > 16) return null
+        val m = CP_HEADER.matchEntire(String(bytes, 0, end, Charsets.ISO_8859_1).trim()) ?: return null
+        return Enc.entries.firstOrNull { it.cp == m.groupValues[1].toInt() && it != Enc.UTF8_BOM }
+    }
+
+    private fun strict(cs: Charset, bytes: ByteArray): String? = try {
+        cs.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (e: CharacterCodingException) {
+        null
+    }
 
     fun normHex(s: String): String = s.filter { !it.isWhitespace() }.uppercase()
 
@@ -122,14 +161,15 @@ object Tbl {
             if (zeroOdd > half * 0.3 && zeroEven < half * 0.05) return String(bytes, Charsets.UTF_16LE) to Enc.UTF16LE
             if (zeroEven > half * 0.3 && zeroOdd < half * 0.05) return String(bytes, Charsets.UTF_16BE) to Enc.UTF16BE
         }
-        return try {
-            val dec = Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            dec.decode(ByteBuffer.wrap(bytes)).toString() to Enc.UTF8
-        } catch (e: CharacterCodingException) {
-            String(bytes, SJIS) to Enc.SJIS
+        headerEnc(bytes)?.let { return String(bytes, charsetOf(it)) to it }
+        strict(Charsets.UTF_8, bytes)?.let { return it to Enc.UTF8 }
+        strict(SJIS, bytes)?.let { t ->
+            // Кирилиця в cp1251 часто «читається» як напівширинна катакана — справжні японські таблиці мають повноширинні знаки.
+            val half = t.count { it in '\uFF61'..'\uFF9F' }
+            val full = t.count { it.code > 0xFF && it !in '\uFF61'..'\uFF9F' }
+            if (full >= half) return t to Enc.SJIS
         }
+        return String(bytes, WIN1251) to Enc.CP1251
     }
 
     // ---------- запис ----------
@@ -161,14 +201,15 @@ object Tbl {
         Enc.UTF8 -> text.toByteArray(Charsets.UTF_8)
         Enc.UTF8_BOM -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text.toByteArray(Charsets.UTF_8)
         Enc.SJIS -> text.toByteArray(SJIS)
+        Enc.CP1251 -> text.toByteArray(WIN1251)
         Enc.UTF16LE -> byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + text.toByteArray(Charsets.UTF_16LE)
         Enc.UTF16BE -> byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + text.toByteArray(Charsets.UTF_16BE)
     }
 
     /** Символи, які не можна записати у вибраному кодуванні (лише для Shift-JIS). */
     fun unencodable(entries: List<Entry>, enc: Enc): String {
-        if (enc != Enc.SJIS) return ""
-        val encoder = SJIS.newEncoder()
+        if (enc != Enc.SJIS && enc != Enc.CP1251) return ""
+        val encoder = charsetOf(enc).newEncoder()
         val bad = LinkedHashSet<String>()
         for (e in entries) {
             var i = 0
@@ -182,6 +223,10 @@ object Tbl {
         }
         return bad.take(12).joinToString(" ")
     }
+
+    /** Якщо на початку є рядок «cp…», оновлює його під вибране кодування. */
+    fun withHeaderFor(entries: List<Entry>, enc: Enc): List<Entry> =
+        entries.map { if (it.kind == Kind.RAW && isCpHeader(it.value)) it.copy(value = "cp${enc.cp}") else it }
 
     // ---------- аналіз ----------
 

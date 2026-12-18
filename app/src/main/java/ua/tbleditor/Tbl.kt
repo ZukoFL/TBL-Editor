@@ -19,7 +19,9 @@ data class Entry(val id: Long, val hex: String, val value: String, val kind: Kin
 enum class Enc(val title: String, val hint: String) {
     UTF8("UTF-8", "Сучасний стандарт, кирилиця працює всюди"),
     UTF8_BOM("UTF-8 з BOM", "Для старих програм під Windows"),
-    SJIS("Shift-JIS", "Японські таблиці та старі утиліти")
+    SJIS("Shift-JIS", "Японські таблиці та старі утиліти"),
+    UTF16LE("UTF-16 LE", "«Юнікод» з Блокнота Windows"),
+    UTF16BE("UTF-16 BE", "Рідкісний варіант UTF-16")
 }
 
 data class Analysis(
@@ -76,8 +78,25 @@ object Tbl {
 
     /** Байти файлу → текст + кодування, яке вдалося розпізнати. */
     fun decode(bytes: ByteArray): Pair<String, Enc> {
-        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+        fun b(i: Int) = bytes[i].toInt() and 0xFF
+        if (bytes.size >= 3 && b(0) == 0xEF && b(1) == 0xBB && b(2) == 0xBF) {
             return String(bytes, 3, bytes.size - 3, Charsets.UTF_8) to Enc.UTF8_BOM
+        }
+        if (bytes.size >= 2 && b(0) == 0xFF && b(1) == 0xFE) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE) to Enc.UTF16LE
+        }
+        if (bytes.size >= 2 && b(0) == 0xFE && b(1) == 0xFF) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE) to Enc.UTF16BE
+        }
+        // UTF-16 без BOM: латиниця дає нульовий байт у кожній парі.
+        if (bytes.size >= 4) {
+            val n = minOf(bytes.size, 2000) / 2 * 2
+            var zeroOdd = 0
+            var zeroEven = 0
+            for (i in 0 until n) if (bytes[i].toInt() == 0) { if (i % 2 == 1) zeroOdd++ else zeroEven++ }
+            val half = n / 2
+            if (zeroOdd > half * 0.3 && zeroEven < half * 0.05) return String(bytes, Charsets.UTF_16LE) to Enc.UTF16LE
+            if (zeroEven > half * 0.3 && zeroOdd < half * 0.05) return String(bytes, Charsets.UTF_16BE) to Enc.UTF16BE
         }
         return try {
             val dec = Charsets.UTF_8.newDecoder()
@@ -107,6 +126,8 @@ object Tbl {
         Enc.UTF8 -> text.toByteArray(Charsets.UTF_8)
         Enc.UTF8_BOM -> byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + text.toByteArray(Charsets.UTF_8)
         Enc.SJIS -> text.toByteArray(SJIS)
+        Enc.UTF16LE -> byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + text.toByteArray(Charsets.UTF_16LE)
+        Enc.UTF16BE -> byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + text.toByteArray(Charsets.UTF_16BE)
     }
 
     /** Символи, які не можна записати у вибраному кодуванні (лише для Shift-JIS). */

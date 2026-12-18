@@ -24,6 +24,14 @@ enum class Enc(val title: String, val hint: String) {
     UTF16BE("UTF-16 BE", "Рідкісний варіант UTF-16")
 }
 
+/** Як у файлі записані службові коди. */
+enum class Style(val title: String, val hint: String) {
+    STANDARD("Стандартний", "/FF=<end> і *FE — WindHex, Atlas, Cartographer"),
+    KRUPTAR("Kruptar", "Перенос — просто код, кінці рядків після «ends»")
+}
+
+data class ParsedTable(val entries: List<Entry>, val style: Style)
+
 data class Analysis(
     val errors: Map<Long, String>,   // id запису → опис помилки
     val service: Int,
@@ -70,11 +78,27 @@ object Tbl {
         return Entry(newId(), "", l, Kind.RAW)
     }
 
-    fun parse(text: String): List<Entry> =
-        text.removePrefix("\uFEFF").split('\n')
-            .map { it.trimEnd('\r') }
-            .filter { it.isNotBlank() }
-            .map { parseLine(it) }
+    private fun isEndsLine(l: String) = l.trim().equals("ends", ignoreCase = true)
+
+    fun parseTable(text: String): ParsedTable {
+        val lines = text.removePrefix("\uFEFF").split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+        if (lines.none { isEndsLine(it) }) return ParsedTable(lines.map { parseLine(it) }, Style.STANDARD)
+        // Формат Kruptar: код без «=» — перенос рядка, після «ends» — кінці рядків.
+        var afterEnds = false
+        val out = ArrayList<Entry>()
+        for (l in lines) {
+            if (isEndsLine(l)) { afterEnds = true; continue }
+            val bare = normHex(l)
+            if (!l.contains('=') && isValidHex(bare)) {
+                out.add(Entry(newId(), bare, "", if (afterEnds) Kind.END else Kind.NEWLINE))
+            } else {
+                out.add(parseLine(l))
+            }
+        }
+        return ParsedTable(out, Style.KRUPTAR)
+    }
+
+    fun parse(text: String): List<Entry> = parseTable(text).entries
 
     /** Байти файлу → текст + кодування, яке вдалося розпізнати. */
     fun decode(bytes: ByteArray): Pair<String, Enc> {
@@ -110,16 +134,27 @@ object Tbl {
 
     // ---------- запис ----------
 
-    fun lineOf(e: Entry): String = when (e.kind) {
+    fun lineOf(e: Entry, style: Style = Style.STANDARD): String = when {
+        style == Style.KRUPTAR && (e.kind == Kind.END || e.kind == Kind.NEWLINE) -> e.hex
+        else -> lineOfStandard(e)
+    }
+
+    private fun lineOfStandard(e: Entry): String = when (e.kind) {
         Kind.NORMAL -> "${e.hex}=${e.value}"
         Kind.END -> if (e.value.isEmpty()) "/${e.hex}" else "/${e.hex}=${e.value}"
         Kind.NEWLINE -> if (e.value.isEmpty()) "*${e.hex}" else "*${e.hex}=${e.value}"
         Kind.RAW -> e.value
     }
 
-    fun serialize(entries: List<Entry>, crlf: Boolean): String {
+    fun serialize(entries: List<Entry>, crlf: Boolean, style: Style = Style.STANDARD): String {
         val nl = if (crlf) "\r\n" else "\n"
-        return entries.joinToString(separator = nl, postfix = if (entries.isEmpty()) "" else nl) { lineOf(it) }
+        val lines = if (style == Style.STANDARD) {
+            entries.map { lineOf(it) }
+        } else {
+            entries.filter { it.kind != Kind.END }.map { lineOf(it, style) } +
+                "ends" + entries.filter { it.kind == Kind.END }.map { it.hex }
+        }
+        return lines.joinToString(separator = nl, postfix = if (lines.isEmpty()) "" else nl)
     }
 
     fun encode(text: String, enc: Enc): ByteArray = when (enc) {

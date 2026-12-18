@@ -102,6 +102,7 @@ private fun Label(text: String) = Text(text, fontSize = 13.sp, fontWeight = Font
 fun EntrySheet(
     original: Entry?,
     entries: List<Entry>,
+    style: Style,
     onDismiss: () -> Unit,
     onSave: (hex: String, value: String, kind: Kind, removeIds: Set<Long>) -> Unit,
     onDelete: () -> Unit
@@ -153,8 +154,8 @@ fun EntrySheet(
                     onValueChange = { s -> hex = s.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(16) },
                     label = { Text("Hex-код") },
                     prefix = {
-                        if (kind == Kind.END) Text("/")
-                        if (kind == Kind.NEWLINE) Text("*")
+                        if (style == Style.STANDARD && kind == Kind.END) Text("/")
+                        if (style == Style.STANDARD && kind == Kind.NEWLINE) Text("*")
                     },
                     singleLine = true,
                     isError = error != null && hex.isNotEmpty() || dupText != null,
@@ -167,7 +168,7 @@ fun EntrySheet(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
+                if (kind == Kind.NORMAL || style == Style.STANDARD) OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
                     label = { Text(if (kind == Kind.NORMAL) "Символ" else "Позначка") },
@@ -224,7 +225,7 @@ fun EntrySheet(
             ) {
                 Text("Рядок у файлі", fontSize = 13.sp, color = C.Muted, modifier = Modifier.weight(1f))
                 Text(
-                    Tbl.lineOf(Entry(0, hex.ifEmpty { "??" }, value, kind)),
+                    Tbl.lineOf(Entry(0, hex.ifEmpty { "??" }, value, kind), style),
                     fontFamily = Mono, fontSize = 16.sp, color = C.Text
                 )
             }
@@ -244,7 +245,7 @@ fun EntrySheet(
                 }
             }
             Button(
-                onClick = { onSave(hex, value, kind, dups.map { it.id }.toSet()) },
+                onClick = { onSave(hex, if (kind != Kind.NORMAL && style == Style.KRUPTAR) "" else value, kind, dups.map { it.id }.toSet()) },
                 enabled = error == null,
                 modifier = Modifier.weight(1.4f).height(52.dp),
                 shape = RoundedCornerShape(26.dp),
@@ -287,6 +288,26 @@ fun SaveSheet(vm: Vm, onDismiss: () -> Unit, onSave: (asNew: Boolean, name: Stri
                 "Назва використовується для «Зберегти як…». Звичайне збереження перезапише відкритий файл.",
                 fontSize = 12.sp, color = C.Muted, modifier = Modifier.padding(top = 0.dp)
             )
+        }
+
+        Label("Формат таблиці")
+        Column {
+            for (st in Style.entries) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { vm.style = st },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = vm.style == st, onClick = { vm.style = st },
+                        colors = RadioButtonDefaults.colors(selectedColor = C.Accent, unselectedColor = C.Muted)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Column {
+                        Text(st.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(st.hint, fontSize = 12.sp, color = C.Muted)
+                    }
+                }
+            }
         }
 
         Label("Кодування")

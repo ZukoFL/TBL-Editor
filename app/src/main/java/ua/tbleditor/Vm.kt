@@ -54,6 +54,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
     var fileUri by mutableStateOf<Uri?>(null)
     var enc by mutableStateOf(Enc.UTF8)
     var crlf by mutableStateOf(true)
+    var style by mutableStateOf(Style.STANDARD)
     var dirty by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var recent by mutableStateOf(Recents.load(prefs))
@@ -81,7 +82,8 @@ class Vm(app: Application) : AndroidViewModel(app) {
         dirty = true
     }
 
-    private fun resetDoc(list: List<Entry>, name: String, uri: Uri?, e: Enc, nl: Boolean) {
+    private fun resetDoc(list: List<Entry>, name: String, uri: Uri?, e: Enc, nl: Boolean, st: Style = Style.STANDARD) {
+        style = st
         entries.clear()
         entries.addAll(list)
         fileName = name
@@ -137,9 +139,10 @@ class Vm(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 val (text, e) = Tbl.decode(bytes)
-                val list = Tbl.parse(text)
+                val parsed = Tbl.parseTable(text)
+                val list = parsed.entries
                 persist(uri)
-                resetDoc(list, name ?: fromRecent?.name ?: "table.tbl", uri, e, text.contains("\r\n") || !text.contains('\n'))
+                resetDoc(list, name ?: fromRecent?.name ?: "table.tbl", uri, e, text.contains("\r\n") || !text.contains('\n'), parsed.style)
                 screen = Screen.EDITOR
                 addRecent()
                 val raw = list.count { it.kind == Kind.RAW }
@@ -163,7 +166,7 @@ class Vm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             busy = true
             try {
-                val bytes = Tbl.encode(Tbl.serialize(entries, crlf), enc)
+                val bytes = Tbl.encode(Tbl.serialize(entries, crlf, style), enc)
                 val name = withContext(Dispatchers.IO) {
                     val os = (try {
                         cr.openOutputStream(uri, "wt")

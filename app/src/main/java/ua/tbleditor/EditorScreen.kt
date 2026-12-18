@@ -103,7 +103,7 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        records(count) + if (vm.dirty) " · не збережено" else " · ${vm.enc.title}",
+                        records(count) + if (vm.dirty) " · не збережено" else " · ${vm.enc.title}" + if (vm.style == Style.KRUPTAR) " · Kruptar" else "",
                         fontSize = 12.sp, color = C.Muted
                     )
                 }
@@ -187,7 +187,7 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(shown, key = { it.id }) { e ->
-                        EntryRow(e, analysis.errors[e.id]) { editing = e }
+                        EntryRow(e, analysis.errors[e.id], vm.style) { editing = e }
                     }
                 }
             }
@@ -225,6 +225,7 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
         EntrySheet(
             original = editing,
             entries = vm.entries,
+            style = vm.style,
             onDismiss = { editing = null; creating = false },
             onSave = { hex, value, kind, removeIds ->
                 vm.applyEdit(editing, hex, value, kind, removeIds)
@@ -255,15 +256,15 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
     }
 }
 
-fun shownHex(e: Entry): String = when (e.kind) {
-    Kind.END -> "/" + e.hex
-    Kind.NEWLINE -> "*" + e.hex
+fun shownHex(e: Entry, style: Style): String = when (e.kind) {
+    Kind.END -> if (style == Style.KRUPTAR) e.hex else "/" + e.hex
+    Kind.NEWLINE -> if (style == Style.KRUPTAR) e.hex else "*" + e.hex
     Kind.RAW -> "—"
     Kind.NORMAL -> e.hex
 }
 
 @Composable
-private fun EntryRow(e: Entry, error: String?, onClick: () -> Unit) {
+private fun EntryRow(e: Entry, error: String?, style: Style, onClick: () -> Unit) {
     val note = error ?: when {
         e.kind == Kind.END -> "службовий · кінець тексту"
         e.kind == Kind.NEWLINE -> "службовий · перенос рядка"
@@ -273,6 +274,8 @@ private fun EntryRow(e: Entry, error: String?, onClick: () -> Unit) {
         else -> null
     }
     val shownValue = when {
+        e.value.isEmpty() && e.kind == Kind.END -> "<кінець>"
+        e.value.isEmpty() && e.kind == Kind.NEWLINE -> "<перенос>"
         e.value.isEmpty() -> "(порожньо)"
         e.value == " " -> "␣"
         else -> e.value
@@ -287,7 +290,7 @@ private fun EntryRow(e: Entry, error: String?, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            shownHex(e), Modifier.width(96.dp), fontFamily = Mono, fontSize = 15.sp,
+            shownHex(e, style), Modifier.width(96.dp), fontFamily = Mono, fontSize = 15.sp,
             fontWeight = FontWeight.Medium, color = C.Accent, maxLines = 1
         )
         Column(Modifier.weight(1f)) {

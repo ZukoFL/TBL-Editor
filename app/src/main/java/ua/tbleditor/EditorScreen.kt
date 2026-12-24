@@ -4,6 +4,17 @@ package ua.tbleditor
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +79,59 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
     var creating by remember { mutableStateOf(false) }
     var showSave by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+
+    // Перетягування рядків
+    val listState = rememberLazyListState()
+    var draggingId by remember { mutableStateOf<Long?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
+    val canReorder = query.isBlank() && filter == Filter.ALL
+
+    fun checkSwap() {
+        val id = draggingId ?: return
+        val idx = vm.entries.indexOfFirst { it.id == id }
+        val items = listState.layoutInfo.visibleItemsInfo
+        val cur = items.firstOrNull { it.key == id } ?: return
+        if (cur.index != idx) return // список ще не перемалювався після попереднього кроку
+        val center = cur.offset + dragOffset + cur.size / 2f
+        if (dragOffset > 0) {
+            val next = items.firstOrNull { it.index == idx + 1 } ?: return
+            if (center > next.offset + next.size / 2f) {
+                vm.moveLive(idx, idx + 1)
+                dragOffset -= next.size
+            }
+        } else if (dragOffset < 0) {
+            val prev = items.firstOrNull { it.index == idx - 1 } ?: return
+            if (center < prev.offset + prev.size / 2f) {
+                vm.moveLive(idx, idx - 1)
+                dragOffset += prev.size
+            }
+        }
+    }
+
+    // Автопрокрутка, коли тягнеш рядок до краю списку
+    LaunchedEffect(draggingId) {
+        while (draggingId != null) {
+            val info = listState.layoutInfo
+            val cur = info.visibleItemsInfo.firstOrNull { it.key == draggingId }
+            if (cur != null) {
+                val top = cur.offset + dragOffset
+                val bottom = top + cur.size
+                val edge = 140f
+                val delta = when {
+                    top < info.viewportStartOffset + edge -> -((info.viewportStartOffset + edge - top) / 6f).coerceIn(2f, 40f)
+                    bottom > info.viewportEndOffset - edge -> ((bottom - info.viewportEndOffset + edge) / 6f).coerceIn(2f, 40f)
+                    else -> 0f
+                }
+                if (delta != 0f) {
+                    val used = listState.scrollBy(delta)
+                    dragOffset += used
+                    checkSwap()
+                }
+            }
+            delay(16)
+        }
+    }
 
     val analysis by remember { derivedStateOf { Tbl.analyze(vm.entries) } }
     val shown by remember {
@@ -185,9 +249,34 @@ fun EditorScreen(vm: Vm, onBack: () -> Unit, onSaveAs: (String) -> Unit) {
                     modifier = Modifier.padding(24.dp)
                 )
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(shown, key = { it.id }) { e ->
-                        EntryRow(e, analysis.errors[e.id], vm.style) { editing = e }
+                        val dragging = draggingId == e.id
+                        val handle = if (!canReorder) null else Modifier.pointerInput(e.id) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    vm.beginMove()
+                                    dragOffset = 0f
+                                    draggingId = e.id
+                                },
+                                onDragEnd = { draggingId = null; dragOffset = 0f; vm.endMove() },
+                                onDragCancel = { draggingId = null; dragOffset = 0f; vm.endMove() },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    dragOffset += amount.y
+                                    checkSwap()
+                                }
+                            )
+                        }
+                        EntryRow(
+                            e, analysis.errors[e.id], vm.style, dragging, handle,
+                            modifier = if (dragging) {
+                                Modifier.zIndex(1f).graphicsLayer { translationY = dragOffset }
+                            } else {
+                                Modifier.animateItem()
+                            }
+                        ) { editing = e }
                     }
                 }
             }
@@ -264,7 +353,15 @@ fun shownHex(e: Entry, style: Style): String = when (e.kind) {
 }
 
 @Composable
-private fun EntryRow(e: Entry, error: String?, style: Style, onClick: () -> Unit) {
+private fun EntryRow(
+    e: Entry,
+    error: String?,
+    style: Style,
+    dragging: Boolean,
+    handle: Modifier?,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
     val note = error ?: when {
         e.kind == Kind.END -> "службовий · кінець тексту"
         e.kind == Kind.NEWLINE -> "службовий · перенос рядка"
@@ -281,13 +378,14 @@ private fun EntryRow(e: Entry, error: String?, style: Style, onClick: () -> Unit
         e.value == " " -> "␣"
         else -> e.value
     }
+    Column(modifier.background(if (dragging) C.Surface2 else C.Bg)) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (error != null) C.ErrBg else Color.Transparent)
+            .background(if (error != null && !dragging) C.ErrBg else Color.Transparent)
             .clickable(onClick = onClick)
             .heightIn(min = 52.dp)
-            .padding(horizontal = 24.dp, vertical = 6.dp),
+            .padding(start = 24.dp, end = if (handle != null) 4.dp else 24.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -303,6 +401,12 @@ private fun EntryRow(e: Entry, error: String?, style: Style, onClick: () -> Unit
             if (note != null) Text(note, fontSize = 12.sp, color = if (error != null) C.Err else C.Muted)
         }
         if (error != null) Icon(Icons.Filled.Warning, "Помилка", tint = C.Err, modifier = Modifier.size(18.dp))
+        if (handle != null) {
+            Box(Modifier.size(44.dp).then(handle), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Drag, "Перетягнути", tint = if (dragging) C.Accent else C.Faint, modifier = Modifier.size(22.dp))
+            }
+        }
     }
     HorizontalDivider(color = C.Surface)
+    }
 }

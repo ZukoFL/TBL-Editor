@@ -224,6 +224,34 @@ class Vm(app: Application) : AndroidViewModel(app) {
         entries.removeAll { it.id == e.id }
     }
 
+    // ---------- перетягування рядків ----------
+
+    private var moveStartOrder: List<Long>? = null
+    private var dirtyBeforeMove = false
+
+    fun beginMove() {
+        dirtyBeforeMove = dirty
+        moveStartOrder = entries.map { it.id }
+        snapshot()
+    }
+
+    fun moveLive(from: Int, to: Int) {
+        if (from !in entries.indices || to !in entries.indices || from == to) return
+        val e = entries.removeAt(from)
+        entries.add(to, e)
+    }
+
+    fun endMove() {
+        val start = moveStartOrder ?: return
+        moveStartOrder = null
+        if (start == entries.map { it.id }) {
+            // Нічого не зрушили — прибираємо зайвий крок скасування.
+            undoStack.removeLastOrNull()
+            canUndo = undoStack.isNotEmpty()
+            dirty = dirtyBeforeMove
+        }
+    }
+
     fun sortNow() {
         snapshot()
         val s = Tbl.sorted(entries)

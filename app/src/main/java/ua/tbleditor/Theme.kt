@@ -86,5 +86,6 @@ object AppIcons {
         )
     }
     val Folder by lazy { strokeIcon("folder", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") }
+    val Drag by lazy { strokeIcon("drag", "M5 9h14M5 15h14") }
     val Fill by lazy { strokeIcon("fill", "M4 6h10M4 12h16M4 18h7", "M17 16l2 2 3-4") }
 }
